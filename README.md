@@ -31,7 +31,7 @@ The settings follow publicly documented settings of an operational WRF configura
 
 ## Running it
 
-**On GitHub:** edit `days.json` and push, or start the "WRF pilot days" workflow by hand. There is one job per day.
+**On GitHub:** edit `days.json` and push, or start the "CIMA-like WRF pilot days" workflow by hand. There is one job per day.
 Each job downloads that day's GFS files (about 1.9 GB), runs the model, and uploads the surface fields of both
 domains as the artifact `wrf-<day>`: 2 m temperature and humidity, surface pressure, 10 m wind, rain,
 boundary-layer height.
