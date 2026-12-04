@@ -1,0 +1,69 @@
+name: CIMA-like WRF pilot days
+# One job per day listed in days.json: fetch that day's GFS (NOAA's public archive), run the CIMA-like WRF pilot
+# (run_pilot.py), keep the surface fields.
+on:
+  push:
+    branches: [main]
+    paths: [days.json, .github/workflows/wrf-pilot.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      days: ${{ steps.d.outputs.days }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: d
+        run: echo "days=$(python3 -c 'import json; print(json.dumps(json.load(open("days.json"))["days"]))')" >> "$GITHUB_OUTPUT"
+  run:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        day: ${{ fromJson(needs.plan.outputs.days) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space (the runner image ships tool chains this job never uses)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          df -h / | tail -1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python packages (same major versions as the laptop)
+        run: pip install -q "numpy" "xarray" "h5netcdf" "h5py" "pydantic>=2" "pyproj" "certifi" "cfgrib>=0.9.15,<1" "eccodes>=2.40,<3" "ecmwflibs>=0.7,<1"
+      - name: Weather model image (pinned to the laptop's digest)
+        run: |
+          docker pull -q ncar/iwrf@sha256:15652c53e9953fd27dcc7c41f7759946cf12d495ddde2ab63ae8acef1da7097f
+          docker tag ncar/iwrf@sha256:15652c53e9953fd27dcc7c41f7759946cf12d495ddde2ab63ae8acef1da7097f ncar/iwrf:latest
+      - name: Machine
+        run: |
+          nproc; grep -m1 "model name" /proc/cpuinfo; free -g | head -2; df -h . | tail -1
+      - name: GFS inputs
+        run: python -I docs/fire/research/E-122-wrf-pilot/run_pilot.py download ${{ matrix.day }}
+      - name: WRF
+        run: |
+          export E122_CORES=$(nproc) E122_MEM=$(( $(free -g | awk '/Mem:/{print $2}') - 2 ))g
+          python -I docs/fire/research/E-122-wrf-pilot/run_pilot.py wrf ${{ matrix.day }}
+      - name: Logs if it failed
+        if: failure()
+        run: |
+          D=tmp/wrf-e122/${{ matrix.day }}
+          df -h / | tail -1; free -m | head -2
+          sudo ls -la $D $D/run 2>&1 | head -60
+          for f in $D/run/*.log $D/run/rsl.error.0000; do echo "=== $f"; sudo tail -n 25 "$f" 2>&1; done
+          echo "=== first commands of the run script, traced"
+          docker run --rm ncar/iwrf:latest bash -c 'source /opt/intel/oneapi/setvars.sh >/dev/null 2>&1; echo "setvars rc=$?"; ulimit -s unlimited; echo "ulimit rc=$?"; cd /tmp; /home/wrfuser/WPS/ungrib.exe 2>&1 | head -8; echo "ungrib rc=${PIPESTATUS[0]}"; which mpirun; mpirun -np 2 hostname 2>&1 | head -5; echo "mpirun rc=${PIPESTATUS[0]}"' 2>&1 | tail -30
+      - name: Keep the surface fields
+        run: python tools/slim.py ${{ matrix.day }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wrf-${{ matrix.day }}
+          path: out/${{ matrix.day }}
+          retention-days: 30
