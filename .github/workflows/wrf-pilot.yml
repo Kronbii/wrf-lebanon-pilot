@@ -6,6 +6,16 @@ on:
     branches: [main]
     paths: [days.json, .github/workflows/wrf-pilot.yml]
   workflow_dispatch:
+    inputs:
+      days:
+        description: "Days to run, comma separated (YYYY-MM-DD,...); empty = every day in days.json"
+        required: false
+        default: ""
+  # A5 (action plan 5 Dec 2026, Rami's yes 10 Dec): every night the coming day D from GFS 18 UTC of D-1, which NOAA has
+  # posted by 22:10 UTC; 00:40 UTC is a fallback run of the same day (identical result; the laptop keeps the first copy).
+  schedule:
+    - cron: "10 22 * * *"
+    - cron: "40 0 * * *"
 permissions:
   contents: read
 jobs:
@@ -16,7 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: d
-        run: echo "days=$(python3 -c 'import json; print(json.dumps(json.load(open("days.json"))["days"]))')" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "days=[\"$(date -u -d '+6 hours' +%F)\"]" >> "$GITHUB_OUTPUT"   # the coming day (22:10 and 00:40 UTC both give D)
+          elif [ -n "${{ github.event.inputs.days }}" ]; then
+            echo "days=$(python3 -c 'import json, sys; print(json.dumps([d.strip() for d in sys.argv[1].split(",") if d.strip()]))' "${{ github.event.inputs.days }}")" >> "$GITHUB_OUTPUT"
+          else
+            echo "days=$(python3 -c 'import json; print(json.dumps(json.load(open("days.json"))["days"]))')" >> "$GITHUB_OUTPUT"
+          fi
   run:
     needs: plan
     runs-on: ubuntu-24.04
