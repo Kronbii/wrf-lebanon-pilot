@@ -4,7 +4,7 @@ name: CIMA-like WRF pilot days
 on:
   push:
     branches: [main]
-    paths: [days.json, .github/workflows/wrf-pilot.yml]
+    paths: [days.json]   # only a new day list runs the archive; editing this file must not (11 Dec: it re-registers the schedule)
   workflow_dispatch:
     inputs:
       days:
